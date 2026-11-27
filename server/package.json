@@ -1,0 +1,31 @@
+{
+  "name": "dsa-craft-engine-server",
+  "version": "1.0.0",
+  "description": "DSA Craft Engine — backend server",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch index.js",
+    "start": "node index.js",
+    "seed": "node scripts/seedBookmarks.js",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:system": "vitest run tests/system",
+    "test:uat": "vitest run tests/uat",
+    "test:backend": "vitest run tests/unit tests/integration",
+    "test:all": "vitest run tests/unit tests/integration tests/system tests/uat",
+    "test:coverage": "vitest run tests/unit --coverage"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.1",
+    "mongoose": "^8.9.2",
+    "ts-fsrs": "^5.4.2"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^5.1.2",
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
+  }
+}

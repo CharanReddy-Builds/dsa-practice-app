@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment & secrets (keep example templates tracked)
+.env
+.env.*
+!.env.example
+!server/.env.example
+server/.env
+
+# Production builds & coverage
+client/dist/
+dist/
+server/coverage/
+coverage/
+
+# Playwright artifacts
+client/playwright-report/
+client/test-results/
+playwright-report/
+test-results/
+
+# Private local Mistake Blogs (preserve directory placeholder)
+mistake-blogs/*.md
+!mistake-blogs/.gitkeep
+
+# OS, Editor & Logs
+.DS_Store
+*.log
+logs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
