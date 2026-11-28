@@ -25,8 +25,15 @@ test.describe('Stage 7C — 02 Gear 1 Quick-Add & Duplicate Guard', () => {
     await dialog.getByRole('button', { name: 'Live Class' }).click();
     await dialog.getByRole('button', { name: 'Add Gear 1' }).click();
 
-    // Modal closes cleanly
+    // Modal closes cleanly and existing pinned Gear 2 cards + Learn First concepts remain intact
     await expect(dialog).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Daily Temperatures' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Valid Parentheses' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Subarray Sum Equals K' })).toBeVisible();
+    await expect(
+      page.locator('section', { hasText: 'Learn First' }).getByRole('heading', { name: 'Monotonic Stack' })
+    ).toBeVisible();
 
     // 2. Re-open and attempt duplicate submission (trailing slash variant) -> inline 409 error
     strictPage.allowConsoleError(/status of 409/);

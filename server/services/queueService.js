@@ -6,6 +6,7 @@
 import Problem from "../models/Problem.js";
 import Pattern from "../models/Pattern.js";
 import AttemptLog from "../models/AttemptLog.js";
+import DailyPlan from "../models/DailyPlan.js";
 import WeeklySession from "../models/WeeklySession.js";
 import DrillRound from "../models/DrillRound.js";
 import { formatLocalDate } from "../utils/helpers.js";
@@ -103,22 +104,28 @@ function formatSlot({
 
 // ── Slot Builders ──────────────────────────────────────────────────────────
 
-/**
- * Slot 1 — Due Revision.
- * Find the most overdue Problem where fsrs.due <= endOfToday.
- * Fallback: pick 1 new Gear 2 from a learned pattern (or backlog).
- */
-async function pickSlot1(now, excludeIds) {
+async function pickDueRevision(now, excludeIds) {
   const eod = endOfDay(now);
-
-  // Most overdue problem whose review is due today or earlier.
-  let problem = await Problem.findOne({
+  const problem = await Problem.findOne({
     "fsrs.due": { $lte: eod },
     "fsrs.reps": { $gte: 1 },
     _id: { $nin: excludeIds },
   })
     .sort({ "fsrs.due": 1 })
     .lean();
+
+  return problem
+    ? { slotType: "revision", problem, isBlindPattern: true }
+    : null;
+}
+
+/**
+ * Slot 1 — Due Revision.
+ * Find the most overdue Problem where fsrs.due <= endOfToday.
+ * Fallback: pick 1 new Gear 2 from a learned pattern (or backlog).
+ */
+async function pickSlot1(now, excludeIds) {
+  let problem = (await pickDueRevision(now, excludeIds))?.problem ?? null;
 
   if (problem) {
     return {
@@ -202,18 +209,22 @@ export async function getTodayPlan(now = new Date(), forceSunday = false) {
     return { mode: "weekly_revision", ...weeklyData };
   }
 
-  // ── Normal day → MongoDB-backed 3-slot queue ─────────────────────────────
+  // ── Normal day → MongoDB-backed 3-slot queue (pinned per local day) ────
   const dailyTarget = 3;
+  const dateKey = formatLocalDate(now);
   const startOfToday = startOfDay(now);
   const endOfToday = endOfDay(now);
 
   // Pull all attempts logged today, sorted ascending so later attempts overwrite earlier ones.
-  const todaysAttempts = await AttemptLog.find({
-    attemptedAt: { $gte: startOfToday, $lte: endOfToday },
-  })
-    .populate("problemId")
-    .sort({ attemptedAt: 1 })
-    .lean();
+  const [todaysAttempts, existingDailyPlan] = await Promise.all([
+    AttemptLog.find({
+      attemptedAt: { $gte: startOfToday, $lte: endOfToday },
+    })
+      .populate("problemId")
+      .sort({ attemptedAt: 1 })
+      .lean(),
+    DailyPlan.findOne({ date: dateKey }).lean(),
+  ]);
 
   // Deduplicate by problemId, keeping the latest attempt today.
   const latestByProblemId = new Map();
@@ -224,23 +235,158 @@ export async function getTodayPlan(now = new Date(), forceSunday = false) {
 
   const completedLogs = [...latestByProblemId.values()];
   const remainingCount = Math.max(0, dailyTarget - completedLogs.length);
-  const excludeIds = completedLogs.map((log) => log.problemId._id);
-  const rawActiveSlots = [];
+  const completedIdSet = new Set(
+    completedLogs.map((log) => log.problemId._id.toString())
+  );
 
-  if (rawActiveSlots.length < remainingCount) {
+  const pinnedEntries = existingDailyPlan?.slots || [];
+  const pinnedProblemIds = pinnedEntries.map((entry) => entry.problemId);
+  const pinnedProblems =
+    pinnedProblemIds.length > 0
+      ? await Problem.find({ _id: { $in: pinnedProblemIds } }).lean()
+      : [];
+  const pinnedById = new Map(
+    pinnedProblems.map((p) => [p._id.toString(), p])
+  );
+
+  const validPinnedEntries = [];
+  const rawActiveSlots = [];
+  const excludeIds = completedLogs.map((log) => log.problemId._id);
+  const seenPinnedIds = new Set();
+
+  // Keep unfinished pinned slots stable across reloads, pattern-learned updates,
+  // partial completions, and newly added Gear 1 problems.
+  for (const entry of pinnedEntries) {
+    const pid = entry.problemId?.toString();
+    if (!pid || seenPinnedIds.has(pid)) continue;
+    const prob = pinnedById.get(pid);
+    if (!prob) continue;
+
+    seenPinnedIds.add(pid);
+    validPinnedEntries.push({
+      problemId: prob._id,
+      slotType: entry.slotType,
+      isBlindPattern: entry.isBlindPattern,
+    });
+
+    if (!completedIdSet.has(pid) && rawActiveSlots.length < remainingCount) {
+      excludeIds.push(prob._id);
+      rawActiveSlots.push({
+        slotType: entry.slotType,
+        problem: prob,
+        isBlindPattern: entry.isBlindPattern,
+      });
+    }
+  }
+
+  const newlyPickedEntries = [];
+  const existingTypes = new Set(rawActiveSlots.map((s) => s.slotType));
+  const completedTracks = new Set(
+    completedLogs.map((l) => l.problemId.track)
+  );
+
+  // If no DailyPlan existed yet and user already solved non-live problem(s) today,
+  // prioritize overdue revisions first, then ensure the Live slot still surfaces.
+  if (
+    !existingDailyPlan &&
+    completedLogs.length > 0 &&
+    !completedTracks.has("live") &&
+    rawActiveSlots.length < remainingCount
+  ) {
+    const dueRev = await pickDueRevision(now, excludeIds);
+    if (dueRev) {
+      excludeIds.push(dueRev.problem._id);
+      rawActiveSlots.push(dueRev);
+      newlyPickedEntries.push({
+        problemId: dueRev.problem._id,
+        slotType: dueRev.slotType,
+        isBlindPattern: dueRev.isBlindPattern,
+      });
+      existingTypes.add("revision");
+    } else if (!existingTypes.has("live")) {
+      const liveSlot = await pickTrackSlot("live", excludeIds);
+      if (liveSlot) {
+        excludeIds.push(liveSlot.problem._id);
+        rawActiveSlots.push(liveSlot);
+        newlyPickedEntries.push({
+          problemId: liveSlot.problem._id,
+          slotType: liveSlot.slotType,
+          isBlindPattern: liveSlot.isBlindPattern,
+        });
+        existingTypes.add("live");
+      }
+    }
+  }
+
+  if (rawActiveSlots.length < remainingCount && !existingTypes.has("revision")) {
     const slot1 = await pickSlot1(now, excludeIds);
     if (slot1) {
       excludeIds.push(slot1.problem._id);
       rawActiveSlots.push(slot1);
+      newlyPickedEntries.push({
+        problemId: slot1.problem._id,
+        slotType: slot1.slotType,
+        isBlindPattern: slot1.isBlindPattern,
+      });
+      existingTypes.add("revision");
     }
   }
 
   for (const track of ["live", "backlog"]) {
     if (rawActiveSlots.length >= remainingCount) break;
+    if (existingTypes.has(track)) continue;
     const slot = await pickTrackSlot(track, excludeIds);
     if (slot) {
       excludeIds.push(slot.problem._id);
       rawActiveSlots.push(slot);
+      newlyPickedEntries.push({
+        problemId: slot.problem._id,
+        slotType: slot.slotType,
+        isBlindPattern: slot.isBlindPattern,
+      });
+      existingTypes.add(track);
+    }
+  }
+
+  if (rawActiveSlots.length < remainingCount) {
+    for (const picker of [
+      () => pickSlot1(now, excludeIds),
+      () => pickTrackSlot("live", excludeIds),
+      () => pickTrackSlot("backlog", excludeIds),
+    ]) {
+      if (rawActiveSlots.length >= remainingCount) break;
+      const extra = await picker();
+      if (extra) {
+        excludeIds.push(extra.problem._id);
+        rawActiveSlots.push(extra);
+        newlyPickedEntries.push({
+          problemId: extra.problem._id,
+          slotType: extra.slotType,
+          isBlindPattern: extra.isBlindPattern,
+        });
+      }
+    }
+  }
+
+  const nextPlanSlots = [...validPinnedEntries, ...newlyPickedEntries];
+  if (
+    nextPlanSlots.length > 0 &&
+    (!existingDailyPlan ||
+      newlyPickedEntries.length > 0 ||
+      validPinnedEntries.length !== pinnedEntries.length)
+  ) {
+    try {
+      await DailyPlan.findOneAndUpdate(
+        { date: dateKey },
+        { $set: { slots: nextPlanSlots } },
+        { upsert: true }
+      );
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      await DailyPlan.findOneAndUpdate(
+        { date: dateKey },
+        { $set: { slots: nextPlanSlots } }
+      );
     }
   }
 

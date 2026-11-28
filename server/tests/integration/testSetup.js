@@ -5,6 +5,7 @@ import mongoose from "mongoose";
 import Pattern from "../../models/Pattern.js";
 import Problem from "../../models/Problem.js";
 import AttemptLog from "../../models/AttemptLog.js";
+import DailyPlan from "../../models/DailyPlan.js";
 import WeeklySession from "../../models/WeeklySession.js";
 import DrillRound from "../../models/DrillRound.js";
 
@@ -23,6 +24,7 @@ export async function clearTestDb() {
     Pattern.deleteMany({}),
     Problem.deleteMany({}),
     AttemptLog.deleteMany({}),
+    DailyPlan.deleteMany({}),
     WeeklySession.deleteMany({}),
     DrillRound.deleteMany({}),
   ]);

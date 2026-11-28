@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import Pattern from "../../models/Pattern.js";
 import Problem from "../../models/Problem.js";
 import AttemptLog from "../../models/AttemptLog.js";
+import DailyPlan from "../../models/DailyPlan.js";
 import WeeklySession from "../../models/WeeklySession.js";
 import DrillRound from "../../models/DrillRound.js";
 import {
@@ -63,6 +64,7 @@ describe("queueService (isolated dsa_craft_test DB)", () => {
       Pattern.deleteMany({}),
       Problem.deleteMany({}),
       AttemptLog.deleteMany({}),
+      DailyPlan.deleteMany({}),
       WeeklySession.deleteMany({}),
       DrillRound.deleteMany({}),
     ]);
@@ -74,6 +76,7 @@ describe("queueService (isolated dsa_craft_test DB)", () => {
         Pattern.deleteMany({}),
         Problem.deleteMany({}),
         AttemptLog.deleteMany({}),
+        DailyPlan.deleteMany({}),
         WeeklySession.deleteMany({}),
         DrillRound.deleteMany({}),
       ]);
@@ -627,5 +630,147 @@ describe("queueService (isolated dsa_craft_test DB)", () => {
     expect(round2Ids.slice(0, 2)).toContain(probs[0]._id.toString());
     expect(round2Ids.slice(0, 2)).toContain(probs[1]._id.toString());
     expect(round2Ids).toContain(round1Ids[0]);
+  });
+
+  it("pins daily slots so completing 2 problems and marking patterns learned preserves the 3rd unfinished slot and its Learn First concept", async () => {
+    const pat1 = await createPattern({ name: "Two Pointer Problems", topic: "Two Pointer Technique", learned: false });
+    const pat2 = await createPattern({ name: "Stack & Queue Basics", topic: "Stack & Queue", learned: false });
+    const pat3 = await createPattern({ name: "Basic Java Problems", topic: "Getting Started", learned: false });
+
+    const pBacklog1 = await createProblem({
+      title: "Backlog Starter",
+      topic: "Getting Started",
+      pattern: pat3.name,
+      track: "backlog",
+      gear: 2,
+      status: "new",
+    });
+    const pLive = await createProblem({
+      title: "Design Stack Using Array",
+      topic: "Stack & Queue",
+      pattern: pat2.name,
+      track: "live",
+      gear: 2,
+      status: "new",
+    });
+    const pTwoPtr1 = await createProblem({
+      title: "Trapping Rain Water G2",
+      topic: "Two Pointer Technique",
+      pattern: pat1.name,
+      track: "backlog",
+      gear: 2,
+      status: "new",
+    });
+    await createProblem({
+      title: "Container With Most Water",
+      topic: "Two Pointer Technique",
+      pattern: pat1.name,
+      track: "backlog",
+      gear: 2,
+      status: "new",
+    });
+
+    // Initial load pins [pBacklog1 (revision), pLive (live), pTwoPtr1 (backlog)]
+    const initialPlan = await getTodayPlan(FRIDAY_NOON);
+    expect(initialPlan.slots).toHaveLength(3);
+    expect(initialPlan.conceptsToLearnToday.map((c) => c.name).sort()).toEqual([
+      "Basic Java Problems",
+      "Stack & Queue Basics",
+      "Two Pointer Problems",
+    ]);
+
+    // Student marks Two Pointer Problems & Basic Java Problems learned, and completes pBacklog1 + pTwoPtr1
+    await Pattern.updateMany(
+      { name: { $in: [pat1.name, pat3.name] } },
+      { $set: { learned: true } }
+    );
+    await AttemptLog.create({
+      problemId: pBacklog1._id,
+      attemptedAt: new Date("2026-11-27T10:00:00"),
+      timeTakenMinutes: 15,
+      rating: "Good",
+    });
+    await AttemptLog.create({
+      problemId: pTwoPtr1._id,
+      attemptedAt: new Date("2026-11-27T10:30:00"),
+      timeTakenMinutes: 20,
+      rating: "Good",
+    });
+
+    // Reload: pLive (unfinished) and Stack & Queue Basics concept MUST NOT vanish or morph!
+    const reloaded = await getTodayPlan(FRIDAY_NOON);
+    expect(reloaded.completedCount).toBe(2);
+    expect(reloaded.slots).toHaveLength(3);
+    const unfinished = reloaded.slots.find((s) => !s.completed);
+    expect(unfinished).toBeDefined();
+    expect(unfinished.slotType).toBe("live");
+    expect(unfinished.problem._id.toString()).toBe(pLive._id.toString());
+    expect(reloaded.conceptsToLearnToday.map((c) => c.name)).toEqual([
+      "Stack & Queue Basics",
+    ]);
+  });
+
+  it("does not evict pinned Gear 2 problems or Learn First concepts when adding a new Gear 1 problem mid-day", async () => {
+    await createPattern({ name: "Stack & Queue Basics", topic: "Stack & Queue", learned: false });
+    await createPattern({ name: "Basic Java Problems", topic: "Getting Started", learned: false });
+    await createPattern({ name: "Monotonic Stack", topic: "Stack & Queue", learned: false });
+
+    const g2Rev = await createProblem({
+      title: "Basic Problems Practice",
+      topic: "Getting Started",
+      pattern: "Basic Java Problems",
+      track: "backlog",
+      gear: 2,
+      status: "new",
+    });
+    const g2Live = await createProblem({
+      title: "Design Stack Using Array",
+      topic: "Stack & Queue",
+      pattern: "Stack & Queue Basics",
+      track: "live",
+      gear: 2,
+      status: "new",
+    });
+    const g2Backlog = await createProblem({
+      title: "Java Practice Problems",
+      topic: "Getting Started",
+      pattern: "Basic Java Problems",
+      track: "backlog",
+      gear: 2,
+      status: "new",
+    });
+
+    const beforeAdd = await getTodayPlan(FRIDAY_NOON);
+    expect(beforeAdd.slots.map((s) => s.problem._id.toString())).toEqual([
+      g2Rev._id.toString(),
+      g2Live._id.toString(),
+      g2Backlog._id.toString(),
+    ]);
+
+    // Add a new Gear 1 Live problem mid-day
+    const newG1 = await createProblem({
+      title: "Next Greater Element (Gear 1)",
+      topic: "Stack & Queue",
+      pattern: "Monotonic Stack",
+      track: "live",
+      gear: 1,
+      status: "new",
+    });
+
+    const afterAddToday = await getTodayPlan(FRIDAY_NOON);
+    expect(afterAddToday.slots.map((s) => s.problem._id.toString())).toEqual([
+      g2Rev._id.toString(),
+      g2Live._id.toString(),
+      g2Backlog._id.toString(),
+    ]);
+    expect(afterAddToday.conceptsToLearnToday.map((c) => c.name).sort()).toEqual([
+      "Basic Java Problems",
+      "Stack & Queue Basics",
+    ]);
+
+    // Next calendar day picks up the newly added Gear 1 problem in Live slot cleanly
+    const saturday = new Date("2026-11-28T10:00:00");
+    const nextDay = await getTodayPlan(saturday);
+    expect(nextDay.slots.some((s) => s.problem._id.toString() === newG1._id.toString())).toBe(true);
   });
 });

@@ -16,6 +16,7 @@ import dotenv from "dotenv";
 import mongoose from "mongoose";
 import connectDB from "../config/db.js";
 import AttemptLog from "../models/AttemptLog.js";
+import DailyPlan from "../models/DailyPlan.js";
 import DrillRound from "../models/DrillRound.js";
 import Pattern from "../models/Pattern.js";
 import Problem from "../models/Problem.js";
@@ -74,9 +75,10 @@ async function run() {
   const dbName = mongoose.connection.name;
   console.log(`\n🧹 Resetting progress on database "${dbName}"...`);
 
-  // 1. Delete all AttemptLog, WeeklySession, and DrillRound documents
-  const [attemptDel, sessionDel, drillDel] = await Promise.all([
+  // 1. Delete all AttemptLog, DailyPlan, WeeklySession, and DrillRound documents
+  const [attemptDel, , sessionDel, drillDel] = await Promise.all([
     AttemptLog.deleteMany({}),
+    DailyPlan.deleteMany({}),
     WeeklySession.deleteMany({}),
     DrillRound.deleteMany({}),
   ]);

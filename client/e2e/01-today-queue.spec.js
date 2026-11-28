@@ -85,7 +85,7 @@ test.describe('Stage 7C — 01 Today Queue & Refresh Persistence', () => {
       page.locator('article', { hasText: 'Daily Temperatures' }).getByText('Logged Today')
     ).toBeVisible();
 
-    // 6. Complete remaining 2 cards -> 3 / 3 Done for Today banner
+    // 6. Complete 2nd card -> reload and verify 2 / 3 completed + 3rd unfinished card stays pinned!
     const validParensCard = page.locator('article', { hasText: 'Valid Parentheses' });
     await validParensCard.getByRole('button', { name: 'Log Attempt' }).click();
     await page.locator('#timeTakenMinutes').fill('15');
@@ -93,7 +93,13 @@ test.describe('Stage 7C — 01 Today Queue & Refresh Persistence', () => {
     await page.getByRole('button', { name: 'Save Attempt & Schedule' }).click();
     await page.getByRole('button', { name: 'Done' }).click();
 
+    await page.reload();
+    await expect(page.getByText('2 / 3 Completed Today')).toBeVisible();
     const subarrayCard = page.locator('article', { hasText: 'Subarray Sum Equals K' });
+    await expect(subarrayCard).toBeVisible();
+    await expect(subarrayCard.getByText('Logged Today')).toHaveCount(0);
+
+    // Complete 3rd card -> 3 / 3 Done for Today banner
     await subarrayCard.getByPlaceholder('Search or pick a pattern...').fill('Sliding Window');
     await subarrayCard.getByRole('button', { name: 'Guess & Reveal' }).click();
     await expect(subarrayCard.getByText('Missed')).toBeVisible();

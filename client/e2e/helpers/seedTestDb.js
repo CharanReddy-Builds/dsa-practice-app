@@ -2,6 +2,7 @@ import mongoose from '../../../server/node_modules/mongoose/index.js';
 import Pattern from '../../../server/models/Pattern.js';
 import Problem from '../../../server/models/Problem.js';
 import AttemptLog from '../../../server/models/AttemptLog.js';
+import DailyPlan from '../../../server/models/DailyPlan.js';
 import WeeklySession from '../../../server/models/WeeklySession.js';
 import DrillRound from '../../../server/models/DrillRound.js';
 
@@ -22,6 +23,7 @@ export async function clearE2EDb() {
     Pattern.deleteMany({}),
     Problem.deleteMany({}),
     AttemptLog.deleteMany({}),
+    DailyPlan.deleteMany({}),
     WeeklySession.deleteMany({}),
     DrillRound.deleteMany({}),
   ]);
