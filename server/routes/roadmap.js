@@ -30,11 +30,15 @@ router.get("/", async (_req, res) => {
   try {
     const [patterns, problems] = await Promise.all([
       Pattern.find().lean(),
-      Problem.find().lean(),
+      Problem.find()
+        .select("_id title url platform topic pattern gear track status fsrs")
+        .sort({ gear: 1, _id: 1 })
+        .lean(),
     ]);
 
     const topicMap = new Map();
     const patternStats = new Map();
+    const problemsByPattern = new Map();
 
     for (const prob of problems) {
       if (!patternStats.has(prob.pattern)) {
@@ -46,6 +50,22 @@ router.get("/", async (_req, res) => {
       const pStat = patternStats.get(prob.pattern);
       pStat.totalProblems++;
       if (prob.status !== "new") pStat.completedProblems++;
+
+      if (!problemsByPattern.has(prob.pattern)) {
+        problemsByPattern.set(prob.pattern, []);
+      }
+      problemsByPattern.get(prob.pattern).push({
+        _id: prob._id,
+        title: prob.title,
+        url: prob.url,
+        platform: prob.platform,
+        topic: prob.topic,
+        pattern: prob.pattern,
+        gear: prob.gear,
+        track: prob.track,
+        status: prob.status,
+        fsrs: prob.fsrs ?? { due: null, reps: 0, lapses: 0, state: 0 },
+      });
     }
 
     for (const pat of patterns) {
@@ -71,6 +91,7 @@ router.get("/", async (_req, res) => {
         theoryLinks: dedupeTheoryLinks(pat.theoryLinks),
         totalProblems: pStat.totalProblems,
         completedProblems: pStat.completedProblems,
+        problems: problemsByPattern.get(pat.name) ?? [],
       });
     }
 

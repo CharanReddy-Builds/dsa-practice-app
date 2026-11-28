@@ -202,6 +202,48 @@ describe("Stage 7B: Blogs, History, Roadmap & Weekly HTTP APIs", () => {
     expect(stackTopic.totalProblems).toBe(1);
     expect(stackTopic.patterns[0].intuition).toBe("Track candidates monotonically");
     expect(stackTopic.patterns[0].totalProblems).toBe(1);
+    expect(stackTopic.patterns[0].problems).toHaveLength(1);
+    expect(stackTopic.patterns[0].problems[0].title).toBe("Daily Temperatures");
+    expect(stackTopic.patterns[0].problems[0].status).toBe("learning");
+
+    // Verify solving a new problem directly from Roadmap updates History, Blogs & Roadmap without consuming Today Queue 3/3 slots
+    const treeTopic = res.body.roadmap.find((t) => t.topic === "Trees");
+    const treeProblem = treeTopic.patterns[0].problems[0];
+    expect(treeProblem.status).toBe("new");
+
+    const beforeToday = await request(app).get("/api/today");
+    expect(beforeToday.status).toBe(200);
+
+    const roadmapSolve = await request(app).post("/api/attempt").send({
+      problemId: treeProblem._id,
+      timeTakenMinutes: 25,
+      rating: "Hard",
+      source: "roadmap",
+      whereStuck: "Missed level size snapshot before inner BFS loop.",
+      ruleToRemember: "Capture int size = queue.size() before polling level nodes.",
+    });
+    expect(roadmapSolve.status).toBe(201);
+    expect(roadmapSolve.body.attemptLog.source).toBe("roadmap");
+
+    const roadmapAfter = await request(app).get("/api/roadmap");
+    const updatedTreeTopic = roadmapAfter.body.roadmap.find((t) => t.topic === "Trees");
+    expect(updatedTreeTopic.completedProblems).toBe(1);
+    expect(updatedTreeTopic.patterns[0].problems[0].status).toBe("learning");
+
+    const historyAfter = await request(app).get("/api/history");
+    expect(
+      historyAfter.body.revisionQueue.some((p) => p._id === treeProblem._id)
+    ).toBe(true);
+
+    const blogsAfter = await request(app).get("/api/blogs");
+    expect(
+      blogsAfter.body.blogs.some((b) => b.problemId._id === treeProblem._id)
+    ).toBe(true);
+
+    const afterToday = await request(app).get("/api/today");
+    if (beforeToday.body.mode === "daily") {
+      expect(afterToday.body.completedCount).toBe(beforeToday.body.completedCount);
+    }
   });
 
   it("GET /api/history computes KPI stats and sorts revisionQueue by fsrs.due ascending", async () => {

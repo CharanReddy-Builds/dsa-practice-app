@@ -226,11 +226,20 @@ export async function getTodayPlan(now = new Date(), forceSunday = false) {
     DailyPlan.findOne({ date: dateKey }).lean(),
   ]);
 
+  const pinnedEntries = existingDailyPlan?.slots || [];
+  const pinnedIdSet = new Set(
+    pinnedEntries.map((entry) => entry.problemId?.toString()).filter(Boolean)
+  );
+
   // Deduplicate by problemId, keeping the latest attempt today.
+  // Bonus Roadmap solves update FSRS/History/Blogs without filling Today's 3-slot cap
+  // unless that problem was already one of Today's pinned DailyPlan slots.
   const latestByProblemId = new Map();
   for (const log of todaysAttempts) {
     if (!log.problemId) continue;
-    latestByProblemId.set(log.problemId._id.toString(), log);
+    const pid = log.problemId._id.toString();
+    if (log.source === "roadmap" && !pinnedIdSet.has(pid)) continue;
+    latestByProblemId.set(pid, log);
   }
 
   const completedLogs = [...latestByProblemId.values()];
@@ -239,7 +248,6 @@ export async function getTodayPlan(now = new Date(), forceSunday = false) {
     completedLogs.map((log) => log.problemId._id.toString())
   );
 
-  const pinnedEntries = existingDailyPlan?.slots || [];
   const pinnedProblemIds = pinnedEntries.map((entry) => entry.problemId);
   const pinnedProblems =
     pinnedProblemIds.length > 0

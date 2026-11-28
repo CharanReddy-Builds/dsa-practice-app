@@ -19,6 +19,7 @@ import { getWeekKey } from "../services/queueService.js";
 const router = Router();
 
 const VALID_RATINGS = ["Again", "Hard", "Good", "Easy"];
+const VALID_SOURCES = ["daily", "roadmap", "history", "weekly"];
 
 async function syncWeeklyWeakestTarget({
   weekKey,
@@ -93,6 +94,7 @@ router.post("/", async (req, res) => {
       patternSignal,
       ruleToRemember,
       fromWeekly = false,
+      source,
       initialRating,
       initialTimeMinutes,
     } = req.body ?? {};
@@ -123,6 +125,22 @@ router.post("/", async (req, res) => {
         error: `Invalid rating. Must be one of: ${VALID_RATINGS.join(", ")}.`,
       });
     }
+
+    if (
+      source !== undefined &&
+      source !== null &&
+      (typeof source !== "string" || !VALID_SOURCES.includes(source))
+    ) {
+      return res.status(400).json({
+        error: `Invalid source. Must be one of: ${VALID_SOURCES.join(", ")}.`,
+      });
+    }
+    const resolvedSource =
+      typeof source === "string"
+        ? source
+        : fromWeekly === true
+          ? "weekly"
+          : "daily";
 
     const optionalStrings = {
       guessedPattern,
@@ -205,6 +223,7 @@ router.post("/", async (req, res) => {
       whereStuck: whereStuck ?? "",
       patternSignal: patternSignal ?? "",
       ruleToRemember: ruleToRemember ?? "",
+      source: resolvedSource,
     });
 
     // ── Export Mistake Blog Markdown (if reflection notes were provided) ───

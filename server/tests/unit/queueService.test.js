@@ -773,4 +773,84 @@ describe("queueService (isolated dsa_craft_test DB)", () => {
     const nextDay = await getTodayPlan(saturday);
     expect(nextDay.slots.some((s) => s.problem._id.toString() === newG1._id.toString())).toBe(true);
   });
+
+  it("ignores extra-practice roadmap solves in Today's 3-slot cap unless already pinned in DailyPlan", async () => {
+    await createPattern({ name: "Live Pat", topic: "Stack & Queue", learned: true });
+    await createPattern({ name: "Backlog Pat", topic: "Arrays & Strings", learned: true });
+    await createPattern({ name: "Trees BFS", topic: "Trees", learned: false });
+
+    const pRev = await createProblem({
+      title: "Pinned Overdue",
+      pattern: "Live Pat",
+      track: "live",
+      gear: 2,
+      status: "learning",
+      fsrs: { due: new Date("2026-11-26T10:00:00"), reps: 1, state: 2 },
+    });
+    const pLive = await createProblem({
+      title: "Pinned Live",
+      pattern: "Live Pat",
+      track: "live",
+      gear: 1,
+      status: "new",
+    });
+    const pBacklog = await createProblem({
+      title: "Pinned Backlog",
+      pattern: "Backlog Pat",
+      track: "backlog",
+      gear: 1,
+      status: "new",
+    });
+    const pExtraRoadmap = await createProblem({
+      title: "Bonus Roadmap Tree",
+      topic: "Trees",
+      pattern: "Trees BFS",
+      track: "upcoming",
+      gear: 2,
+      status: "review",
+      fsrs: { due: new Date("2026-12-03T10:00:00"), reps: 1, state: 2 },
+    });
+
+    const initial = await getTodayPlan(FRIDAY_NOON);
+    expect(initial.completedCount).toBe(0);
+    expect(initial.slots.map((s) => s.problem._id.toString())).toEqual([
+      pRev._id.toString(),
+      pLive._id.toString(),
+      pBacklog._id.toString(),
+    ]);
+
+    // Log a bonus practice solve from Roadmap -> must NOT reduce Today Queue's 3 active slots
+    await AttemptLog.create({
+      problemId: pExtraRoadmap._id,
+      attemptedAt: new Date("2026-11-27T11:00:00"),
+      timeTakenMinutes: 20,
+      rating: "Good",
+      source: "roadmap",
+    });
+
+    const afterBonus = await getTodayPlan(FRIDAY_NOON);
+    expect(afterBonus.completedCount).toBe(0);
+    expect(afterBonus.slots.every((s) => !s.completed)).toBe(true);
+    expect(afterBonus.slots.map((s) => s.problem._id.toString())).toEqual([
+      pRev._id.toString(),
+      pLive._id.toString(),
+      pBacklog._id.toString(),
+    ]);
+
+    // However, solving a problem that WAS pinned for Today (even via Roadmap) marks that slot done cleanly
+    await AttemptLog.create({
+      problemId: pLive._id,
+      attemptedAt: new Date("2026-11-27T11:15:00"),
+      timeTakenMinutes: 15,
+      rating: "Good",
+      source: "roadmap",
+    });
+
+    const afterPinnedFromRoadmap = await getTodayPlan(FRIDAY_NOON);
+    expect(afterPinnedFromRoadmap.completedCount).toBe(1);
+    const doneSlot = afterPinnedFromRoadmap.slots.find(
+      (s) => s.problem._id.toString() === pLive._id.toString()
+    );
+    expect(doneSlot?.completed).toBe(true);
+  });
 });

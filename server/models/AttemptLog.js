@@ -44,6 +44,11 @@ const attemptLogSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    source: {
+      type: String,
+      enum: ["daily", "roadmap", "history", "weekly"],
+      default: "daily",
+    },
   },
   { timestamps: true }
 );

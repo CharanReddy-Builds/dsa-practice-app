@@ -1,16 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
+  ExternalLink,
   Layers,
+  ListChecks,
   Loader2,
+  RotateCcw,
   Sparkles,
 } from 'lucide-react';
 import { getRoadmap, updatePattern } from '../api/client.js';
+import AttemptModal from '../components/AttemptModal.jsx';
 import PatternPlaybookDrawer from '../components/PatternPlaybookDrawer.jsx';
-import { TRACK_META } from '../utils/formatters.js';
+import {
+  formatPlatform,
+  formatRevisionDue,
+  safeHref,
+  STATUS_META,
+  TRACK_META,
+} from '../utils/formatters.js';
 
 const TRACK_FILTERS = [
   { key: 'all', label: 'All' },
@@ -30,8 +42,10 @@ export default function Roadmap({ refreshTrigger = 0, onPatternsUpdated }) {
   const [error, setError] = useState('');
   const [trackFilter, setTrackFilter] = useState('all');
   const [expandedTopics, setExpandedTopics] = useState({});
+  const [expandedPatterns, setExpandedPatterns] = useState({});
   const [togglingId, setTogglingId] = useState(null);
   const [activePattern, setActivePattern] = useState(null);
+  const [attemptProblem, setAttemptProblem] = useState(null);
 
   const loadRoadmap = useCallback(async () => {
     setError('');
@@ -92,6 +106,18 @@ export default function Roadmap({ refreshTrigger = 0, onPatternsUpdated }) {
       ...prev,
       [topicName]: !prev[topicName],
     }));
+  };
+
+  const togglePatternProblems = (patternId) => {
+    setExpandedPatterns((prev) => ({
+      ...prev,
+      [patternId]: !prev[patternId],
+    }));
+  };
+
+  const handleProblemAttemptLogged = async () => {
+    await loadRoadmap();
+    onPatternsUpdated?.();
   };
 
   const setAllExpanded = (expanded) => {
@@ -378,6 +404,8 @@ export default function Roadmap({ refreshTrigger = 0, onPatternsUpdated }) {
                       <ul className="space-y-2.5">
                         {topic.patterns.map((pat) => {
                           const isToggling = togglingId === pat._id;
+                          const isPatternOpen = Boolean(expandedPatterns[pat._id]);
+                          const patProblems = pat.problems || [];
                           const hasPlaybookNotes = Boolean(
                             pat.intuition?.trim() ||
                               pat.constraintSignals?.trim() ||
@@ -387,64 +415,183 @@ export default function Roadmap({ refreshTrigger = 0, onPatternsUpdated }) {
                           return (
                             <li
                               key={pat._id}
-                              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/90 px-4 py-3"
+                              className="rounded-xl border border-slate-800 bg-slate-900/90 px-4 py-3"
                             >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-sm font-medium text-slate-100">
-                                    {pat.name}
-                                  </span>
-                                  {hasPlaybookNotes && (
-                                    <span className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-300">
-                                      <Sparkles className="h-2.5 w-2.5" />
-                                      Playbook Notes
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-medium text-slate-100">
+                                      {pat.name}
                                     </span>
-                                  )}
-                                </div>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                                  <span>
-                                    {pat.completedProblems ?? 0} /{' '}
-                                    {pat.totalProblems ?? 0} problems solved
-                                  </span>
-                                  {pat.theoryLinks?.length > 0 && (
+                                    {hasPlaybookNotes && (
+                                      <span className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-300">
+                                        <Sparkles className="h-2.5 w-2.5" />
+                                        Playbook Notes
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
                                     <span>
-                                      · {pat.theoryLinks.length}{' '}
-                                      {pat.theoryLinks.length === 1
-                                        ? 'theory link'
-                                        : 'theory links'}
+                                      {pat.completedProblems ?? 0} /{' '}
+                                      {pat.totalProblems ?? 0} problems solved
                                     </span>
-                                  )}
+                                    {pat.theoryLinks?.length > 0 && (
+                                      <span>
+                                        · {pat.theoryLinks.length}{' '}
+                                        {pat.theoryLinks.length === 1
+                                          ? 'theory link'
+                                          : 'theory links'}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => togglePatternProblems(pat._id)}
+                                    aria-expanded={isPatternOpen}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                                      isPatternOpen
+                                        ? 'border-sky-500/45 bg-sky-500/15 text-sky-200'
+                                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600 hover:text-white'
+                                    }`}
+                                  >
+                                    <ListChecks className="h-3.5 w-3.5" />
+                                    Problems ({patProblems.length})
+                                    {isPatternOpen ? (
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ChevronRight className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={isToggling}
+                                    onClick={() => handleToggleLearned(pat)}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                                      pat.learned
+                                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                                        : 'border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                                    }`}
+                                  >
+                                    {isToggling ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : pat.learned ? (
+                                      <Check className="h-3.5 w-3.5" />
+                                    ) : null}
+                                    {pat.learned ? 'Learned' : 'Not Learned'}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setActivePattern(pat)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/20"
+                                  >
+                                    <BookOpen className="h-3.5 w-3.5" />
+                                    Open Playbook
+                                  </button>
                                 </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={isToggling}
-                                  onClick={() => handleToggleLearned(pat)}
-                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                                    pat.learned
-                                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                                      : 'border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                                  }`}
-                                >
-                                  {isToggling ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                  ) : pat.learned ? (
-                                    <Check className="h-3.5 w-3.5" />
-                                  ) : null}
-                                  {pat.learned ? 'Learned' : 'Not Learned'}
-                                </button>
+                              {isPatternOpen && (
+                                <div className="mt-3 border-t border-slate-800/80 pt-3">
+                                  {patProblems.length === 0 ? (
+                                    <p className="text-xs text-slate-500">
+                                      No problems mapped to this pattern yet.
+                                    </p>
+                                  ) : (
+                                    <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                                      {patProblems.map((prob) => {
+                                        const isSolved = prob.status !== 'new';
+                                        const statusMeta =
+                                          STATUS_META[prob.status] ||
+                                          STATUS_META.new;
+                                        const dueInfo = formatRevisionDue(
+                                          prob.fsrs?.due
+                                        );
 
-                                <button
-                                  type="button"
-                                  onClick={() => setActivePattern(pat)}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/20"
-                                >
-                                  <BookOpen className="h-3.5 w-3.5" />
-                                  Open Playbook
-                                </button>
-                              </div>
+                                        return (
+                                          <article
+                                            key={prob._id}
+                                            className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition ${
+                                              isSolved
+                                                ? 'border-emerald-500/25 bg-emerald-500/5'
+                                                : 'border-slate-800 bg-slate-950/75'
+                                            }`}
+                                          >
+                                            <div className="min-w-0 space-y-2">
+                                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                  <span
+                                                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${statusMeta.badgeClass}`}
+                                                  >
+                                                    {statusMeta.label}
+                                                  </span>
+                                                  <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                                                    {formatPlatform(prob.platform)}
+                                                  </span>
+                                                  <span
+                                                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                                      prob.gear === 1
+                                                        ? 'border-teal-500/35 bg-teal-500/10 text-teal-300'
+                                                        : 'border-slate-700 bg-slate-900 text-slate-400'
+                                                    }`}
+                                                  >
+                                                    Gear {prob.gear}
+                                                  </span>
+                                                </div>
+                                                {isSolved && prob.fsrs?.due && (
+                                                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                                                    <CalendarClock className="h-3 w-3 text-sky-400" />
+                                                    {dueInfo.text}
+                                                  </span>
+                                                )}
+                                              </div>
+
+                                              <h3 className="text-sm font-medium text-slate-100">
+                                                {prob.title}
+                                              </h3>
+                                            </div>
+
+                                            <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/70 pt-2.5">
+                                              <a
+                                                href={safeHref(prob.url)}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800"
+                                              >
+                                                Open Problem
+                                                <ExternalLink className="h-3 w-3" />
+                                              </a>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setAttemptProblem(prob)
+                                                }
+                                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-white"
+                                              >
+                                                {isSolved ? (
+                                                  <>
+                                                    <RotateCcw className="h-3 w-3" />
+                                                    Re-attempt
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    <ClipboardCheck className="h-3 w-3" />
+                                                    Solve &amp; Log
+                                                  </>
+                                                )}
+                                              </button>
+                                            </div>
+                                          </article>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </li>
                           );
                         })}
@@ -464,6 +611,16 @@ export default function Roadmap({ refreshTrigger = 0, onPatternsUpdated }) {
         onClose={() => setActivePattern(null)}
         onPatternUpdated={mergeUpdatedPattern}
       />
+
+      {/* Solve & Log Mistake Modal (extra practice — preserves Today Queue cap) */}
+      {attemptProblem && (
+        <AttemptModal
+          problem={attemptProblem}
+          attemptExtra={{ source: 'roadmap' }}
+          onClose={() => setAttemptProblem(null)}
+          onAttemptLogged={handleProblemAttemptLogged}
+        />
+      )}
     </div>
   );
 }
